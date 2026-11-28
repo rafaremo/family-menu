@@ -7,11 +7,19 @@
  * - `[data-share="#selector"]`: abre el menú de compartir del teléfono (Web Share API).
  */
 
-function updateProgress() {
-  let total = document.querySelectorAll('[data-item]').length
-  let done = document.querySelectorAll('[data-item].checked').length
+import { nextProgress } from '../../lib/progress.ts'
+
+/**
+ * El contador global sale de `data-total`/`data-done` (estado completo de la lista que publica el
+ * servidor) y se ajusta por diferencia. No se cuenta el DOM: con "Ocultar comprados" la página no
+ * incluye lo ya palomeado.
+ */
+function updateProgress(delta: number) {
   let progress = document.querySelector<HTMLElement>('[data-progress]')
   if (!progress) return
+  let { total, done } = nextProgress({ total: Number(progress.dataset.total), done: Number(progress.dataset.done) }, delta)
+  progress.dataset.total = String(total)
+  progress.dataset.done = String(done)
   let doneEl = progress.querySelector('[data-done]')
   if (doneEl) doneEl.textContent = String(done)
   let bar = progress.querySelector('progress')
@@ -23,12 +31,13 @@ function updateProgress() {
 
 function setToggleState(form: HTMLFormElement, checked: boolean) {
   let item = form.closest<HTMLElement>('[data-item]')
+  let wasChecked = item?.classList.contains('checked') ?? false
   item?.classList.toggle('checked', checked)
   let hidden = form.querySelector<HTMLInputElement>('input[name="checked"]')
   if (hidden) hidden.value = checked ? '0' : '1'
   let button = form.querySelector('button')
   button?.setAttribute('aria-pressed', checked ? 'true' : 'false')
-  updateProgress()
+  if (item && checked !== wasChecked) updateProgress(checked ? 1 : -1)
 }
 
 async function submitToggle(form: HTMLFormElement) {
