@@ -439,12 +439,12 @@ PORT=3010
 <tr>
 <td>7</td>
 <td>Deploy</td>
-<td>Dockerfile multi-stage, compose de producción, volumen de uploads, backups <code>pg_dump</code> (cron), HTTPS (reverse proxy o Cloudflare Tunnel)</td>
+<td>Dockerfile multi-stage + release (migraciones/seed) al arrancar, app en Coolify con Postgres independiente, fotos en R2, backups de Coolify a R2, HTTPS de Coolify</td>
 <td>Accesible por HTTPS y conectado desde Claude y ChatGPT</td>
 </tr>
 <tr>
 <td>8</td>
-<td>Pulido (opcional)</td>
+<td>Pulido (opcional, <strong>pendiente</strong>)</td>
 <td>OAuth para MCP, PWA de la lista, sugerencias &quot;no repetir platillos&quot;</td>
 <td>—</td>
 </tr>
