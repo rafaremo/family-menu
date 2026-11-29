@@ -125,7 +125,7 @@ export function ListShowPage(handle: Handle<ListShowProps>) {
         </p>
         <div class="page-head">
           <h1>{list.name}</h1>
-          <div class="list-progress" data-progress>
+          <div class="list-progress" data-progress data-total={total} data-done={done}>
             <span>
               <span data-done>{done}</span>/{total}
             </span>
