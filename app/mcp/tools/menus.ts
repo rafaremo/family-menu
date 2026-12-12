@@ -24,6 +24,7 @@ import {
   getList,
   listLists,
   manualItemInput,
+  removeListItems,
   setItemsChecked,
 } from '../../services/shopping.ts'
 import { defineTool, isoDate, MEAL_ENUM, recipeRef, type McpContext } from '../context.ts'
@@ -260,6 +261,22 @@ export function registerMenuTools(server: McpServer, ctx: McpContext) {
       },
     },
     async (args) => ({ updated: await setItemsChecked(ctx.actor, args.list_id, args.item_ids, args.checked ?? true) }),
+  )
+
+  defineTool(
+    server,
+    ctx,
+    'remove_list_item',
+    {
+      title: 'Quitar de la lista',
+      description: 'Borra artículos de la lista, no solo los marca comprados. Úsalo para renglones que ya no van; para lo ya comprado usa check_list_items.',
+      inputSchema: {
+        list_id: listId,
+        item_ids: z.array(z.number().int().positive()).min(1),
+      },
+      annotations: { destructiveHint: true },
+    },
+    async (args) => ({ removed: await removeListItems(ctx.actor, args.list_id, args.item_ids) }),
   )
 
   defineTool(
