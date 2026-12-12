@@ -80,6 +80,7 @@ export const routes = route({
     regenerate: post('/:id/regenerar'),
     clearChecked: post('/:id/limpiar'),
     itemAdd: post('/:id/articulos'),
+    itemUpdate: post('/:id/articulos/:itemId'),
     itemCheck: post('/:id/articulos/:itemId/marcar'),
     itemDestroy: post('/:id/articulos/:itemId/eliminar'),
   }),

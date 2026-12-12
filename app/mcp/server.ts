@@ -18,6 +18,7 @@ const INSTRUCTIONS = `Family Menu: recetario familiar, menús semanales y lista 
 - Para recetas de internet: import_recipe_from_url → revisar con el usuario → create_recipe (con source_url e image_url).
 - Flujo típico: create_menu (semana) → add_menu_item por día y comida → generate_shopping_list → export_shopping_list.
 - Las listas también pueden nacer sin menú: create_shopping_list (p. ej. ferretería) y luego add_list_item; list_shopping_lists las muestra todas. remove_list_item borra renglones que ya no van (check_list_items solo marca comprados).
+- Los renglones pueden llevar precio unitario en pesos (unit_price en add_list_item; update_list_item lo captura o corrige en renglones ya creados). get_shopping_list regresa unitPrice, lineTotal por renglón y totals (total, checkedTotal = lo del carrito, pendingTotal) cuando hay precios.
 - Las fechas son AAAA-MM-DD; las semanas empiezan en lunes. Hoy es ${todayIso()}.
 - No borres nada sin confirmarlo con el usuario.`
 

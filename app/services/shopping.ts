@@ -18,7 +18,7 @@ import {
 import { UserFacingError } from '../lib/errors.ts'
 import { formatQuantity, parseQuantity, QuantityError } from '../lib/quantity.ts'
 import { cleanText, normalizeKey } from '../lib/slug.ts'
-import { blankToNull, optionalText } from '../lib/validation.ts'
+import { blankToNull, optionalDecimal, optionalText } from '../lib/validation.ts'
 import { audit, type ServiceActor } from './audit.ts'
 import { findIngredientByName } from './ingredients.ts'
 import { getMenu } from './menus.ts'
@@ -40,6 +40,8 @@ export interface ListItemView {
   unitCode: string | null
   unitName: string | null
   unitPlural: string | null
+  /** Precio unitario en pesos (MXN); null = sin precio. */
+  unitPrice: number | null
   aisleId: number | null
   aisleName: string | null
   aisleOrder: number | null
@@ -90,9 +92,18 @@ export const manualItemInput = z.object({
   quantity: quantityField.optional(),
   /** Código, nombre o plural de unidad. */
   unit: optionalText(30),
+  /** Precio unitario en pesos; vacío = sin precio. */
+  unitPrice: optionalDecimal('Precio'),
   notes: optionalText(300),
 })
 export type ManualItemInput = z.output<typeof manualItemInput>
+
+/**
+ * Edición parcial de un renglón (precio, cantidad, unidad, notas).
+ * Convención de validation.ts: `undefined` = no tocar; `null` = vaciar.
+ */
+export const listItemPatch = manualItemInput.omit({ label: true }).partial()
+export type ListItemPatch = z.output<typeof listItemPatch>
 
 // ─── Lectura ─────────────────────────────────────────────────────────────────
 
@@ -116,6 +127,7 @@ export async function getList(id: number): Promise<ListDetail> {
       unitCode: shoppingListItem.unitCode,
       unitName: unit.name,
       unitPlural: unit.plural,
+      unitPrice: shoppingListItem.unitPrice,
       aisleId: shoppingListItem.aisleId,
       aisleName: aisle.name,
       aisleOrder: aisle.sortOrder,
@@ -290,10 +302,12 @@ export async function generateListForMenu(
       currentId = created!.id
     }
     let previous = await tx
-      .select({ mergeKey: shoppingListItem.mergeKey, checked: shoppingListItem.checked })
+      .select({ mergeKey: shoppingListItem.mergeKey, checked: shoppingListItem.checked, unitPrice: shoppingListItem.unitPrice })
       .from(shoppingListItem)
       .where(and(eq(shoppingListItem.listId, currentId), eq(shoppingListItem.source, 'generated')))
     let checkedKeys = new Set(previous.filter((p) => p.checked && p.mergeKey).map((p) => p.mergeKey!))
+    // El precio capturado a mano sobrevive a la regeneración, igual que el palomeo.
+    let priceByKey = new Map(previous.filter((p) => p.mergeKey && p.unitPrice !== null).map((p) => [p.mergeKey!, p.unitPrice!]))
 
     await tx.delete(shoppingListItem).where(and(eq(shoppingListItem.listId, currentId), eq(shoppingListItem.source, 'generated')))
     if (lines.length) {
@@ -304,6 +318,7 @@ export async function generateListForMenu(
           label: line.label,
           quantity: line.quantity,
           unitCode: line.unitCode,
+          unitPrice: priceByKey.get(line.mergeKey) ?? null,
           aisleId: line.aisleId,
           storeId: line.storeId,
           checked: checkedKeys.has(line.mergeKey),
@@ -388,6 +403,7 @@ export async function addManualItem(actor: ServiceActor, listId: number, input: 
       label: match?.name ?? input.label,
       quantity: input.quantity ?? null,
       unitCode,
+      unitPrice: input.unitPrice == null ? null : roundMoney(input.unitPrice),
       aisleId: match?.aisleId ?? null,
       storeId: match?.defaultStoreId ?? null,
       source: 'manual',
@@ -395,8 +411,40 @@ export async function addManualItem(actor: ServiceActor, listId: number, input: 
     })
     .returning({ id: shoppingListItem.id })
   await db.update(shoppingList).set({ updatedAt: new Date() }).where(eq(shoppingList.id, listId))
-  await audit({ ...actor, action: 'add_item', entity: 'shopping_list', entityId: String(listId), details: { label: input.label } })
+  await audit({
+    ...actor,
+    action: 'add_item',
+    entity: 'shopping_list',
+    entityId: String(listId),
+    details: { label: input.label, ...(input.unitPrice == null ? {} : { unitPrice: roundMoney(input.unitPrice) }) },
+  })
   return (await getList(listId)).items.find((i) => i.id === row!.id)!
+}
+
+/**
+ * Edita un renglón ya en la lista (precio unitario, cantidad, unidad, notas).
+ * Solo toca los campos enviados; `null` vacía el campo. Regresa el renglón actualizado.
+ */
+export async function updateListItem(actor: ServiceActor, listId: number, itemId: number, patch: ListItemPatch): Promise<ListItemView> {
+  await getList(listId)
+  let set: Partial<typeof shoppingListItem.$inferInsert> = {}
+  if (patch.quantity !== undefined) set.quantity = patch.quantity
+  if (patch.unit !== undefined) set.unitCode = await resolveUnitCode(patch.unit)
+  if (patch.unitPrice !== undefined) set.unitPrice = patch.unitPrice === null ? null : roundMoney(patch.unitPrice)
+  if (patch.notes !== undefined) set.notes = patch.notes
+  if (Object.keys(set).length) {
+    let updated = await db
+      .update(shoppingListItem)
+      .set(set)
+      .where(and(eq(shoppingListItem.listId, listId), eq(shoppingListItem.id, itemId)))
+      .returning({ id: shoppingListItem.id })
+    if (!updated.length) throw new UserFacingError('Ese artículo no está en la lista.', 404)
+    await db.update(shoppingList).set({ updatedAt: new Date() }).where(eq(shoppingList.id, listId))
+    await audit({ ...actor, action: 'update_item', entity: 'shopping_list', entityId: String(listId), details: { itemId, ...patch } })
+  }
+  let item = (await getList(listId)).items.find((i) => i.id === itemId)
+  if (!item) throw new UserFacingError('Ese artículo no está en la lista.', 404)
+  return item
 }
 
 /** Palomea / despalomea renglones. Regresa cuántos cambiaron. */
@@ -455,6 +503,48 @@ export async function clearChecked(actor: ServiceActor, listId: number): Promise
   return deleted.length
 }
 
+// ─── Precios ─────────────────────────────────────────────────────────────────
+
+/** Redondea a centavos (el precio se guarda numeric(12,2) en pesos). */
+export function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+/** 1184 → "$1,184.00" */
+export function formatMoney(value: number): string {
+  return `$${value.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+/** Total del renglón: cantidad × precio unitario (sin cantidad cuenta como 1). null si no hay precio. */
+export function lineTotalOf(item: Pick<ListItemView, 'quantity' | 'unitPrice'>): number | null {
+  if (item.unitPrice === null) return null
+  return roundMoney((item.quantity ?? 1) * item.unitPrice)
+}
+
+export interface ListTotals {
+  /** Renglones con precio capturado. */
+  pricedItems: number
+  /** Suma de renglones con precio. */
+  total: number
+  /** Suma de lo ya palomeado (lo que va en el carrito). */
+  checkedTotal: number
+  /** Suma de lo pendiente con precio. */
+  pendingTotal: number
+}
+
+export function listTotals(items: ListItemView[]): ListTotals {
+  let totals: ListTotals = { pricedItems: 0, total: 0, checkedTotal: 0, pendingTotal: 0 }
+  for (let item of items) {
+    let line = lineTotalOf(item)
+    if (line === null) continue
+    totals.pricedItems++
+    totals.total = roundMoney(totals.total + line)
+    if (item.checked) totals.checkedTotal = roundMoney(totals.checkedTotal + line)
+    else totals.pendingTotal = roundMoney(totals.pendingTotal + line)
+  }
+  return totals
+}
+
 // ─── Exportar ────────────────────────────────────────────────────────────────
 
 const METRIC = new Set(['g', 'kg', 'ml', 'l'])
@@ -488,9 +578,17 @@ export function exportListText(list: ListDetail, options: { includeChecked?: boo
       for (let item of group.items) {
         let amount = formatItemAmount(item)
         let mark = options.includeChecked ? (item.checked ? '✅ ' : '⬜ ') : '• '
-        out.push(`${mark}${item.label}${amount ? ` — ${amount}` : ''}${item.notes ? ` (${item.notes})` : ''}`)
+        let line = lineTotalOf(item)
+        let price =
+          item.unitPrice === null ? '' : line !== null && line !== item.unitPrice ? ` · ${formatMoney(item.unitPrice)} c/u = ${formatMoney(line)}` : ` · ${formatMoney(item.unitPrice)}`
+        out.push(`${mark}${item.label}${amount ? ` — ${amount}` : ''}${price}${item.notes ? ` (${item.notes})` : ''}`)
       }
     }
+  }
+  let totals = listTotals(items)
+  if (totals.pricedItems) {
+    let partial = totals.pricedItems < items.length ? ' (solo renglones con precio)' : ''
+    out.push('', `💰 *Total: ${formatMoney(totals.total)}*${partial}`)
   }
   return out.join('\n')
 }

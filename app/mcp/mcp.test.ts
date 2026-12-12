@@ -99,7 +99,7 @@ describe('MCP', () => {
       'search_ingredients', 'create_ingredient', 'update_ingredient', 'merge_ingredients',
       'list_tags', 'list_aisles', 'list_stores', 'list_units',
       'list_menus', 'get_menu', 'create_menu', 'add_menu_item', 'update_menu_item', 'remove_menu_item', 'copy_menu',
-      'generate_shopping_list', 'get_shopping_list', 'add_list_item', 'check_list_items', 'remove_list_item', 'export_shopping_list',
+      'generate_shopping_list', 'get_shopping_list', 'add_list_item', 'update_list_item', 'check_list_items', 'remove_list_item', 'export_shopping_list',
       'create_shopping_list', 'list_shopping_lists',
       'import_recipe_from_url',
     ]) {
@@ -270,6 +270,71 @@ describe('MCP', () => {
     // El borrado quedó en la bitácora como "mcp".
     let logs = await db.select().from(auditLog).where(and(eq(auditLog.via, 'mcp'), eq(auditLog.userId, memberId)))
     assert.ok(logs.some((l) => l.entity === 'shopping_list' && l.action === 'remove_item'))
+  })
+
+  it('saves unit prices and reports line and list totals', async () => {
+    let client = await connect()
+    let itemsOf = (list: any) => list.stores.flatMap((s: any) => s.aisles.flatMap((a: any) => a.items))
+    let byId = (list: any, id: number) => itemsOf(list).find((i: any) => i.itemId === id)
+
+    let created = await call(client, 'create_shopping_list', { name: 'Costco' })
+    let listId = created.json.id
+
+    // Sin precios no hay totals (no inventamos un $0).
+    let rosca = await call(client, 'add_list_item', { list_id: listId, label: 'rosca de reyes', quantity: 1, unit: 'pz' })
+    assert.equal(rosca.json.unitPrice, null)
+    let seen = await call(client, 'get_shopping_list', { list_id: listId })
+    assert.equal(seen.json.totals, undefined)
+    assert.equal(byId(seen.json, rosca.json.itemId).lineTotal, null)
+
+    // Precio al agregar: 2 paquetes × $139.
+    let mandarinas = await call(client, 'add_list_item', { list_id: listId, label: 'mandarinas', quantity: 2, unit: 'paquete', unit_price: 139 })
+    assert.equal(mandarinas.isError, false, mandarinas.text)
+    assert.equal(mandarinas.json.unitPrice, 139)
+    assert.equal(mandarinas.json.lineTotal, 278)
+
+    // Precio después, sobre un renglón ya creado (el flujo de la foto del anaquel).
+    let agua = await call(client, 'add_list_item', { list_id: listId, label: 'agua gasificada', quantity: 1, unit: 'paquete' })
+    let priced = await call(client, 'update_list_item', { list_id: listId, item_id: agua.json.itemId, unit_price: 299 })
+    assert.equal(priced.isError, false, priced.text)
+    assert.equal(priced.json.unitPrice, 299)
+    assert.equal(priced.json.lineTotal, 299)
+
+    let fresa = await call(client, 'add_list_item', { list_id: listId, label: 'fresa', quantity: 1, unit: 'paquete', unit_price: 169.5 })
+    seen = await call(client, 'get_shopping_list', { list_id: listId })
+    assert.deepEqual(seen.json.totals, { currency: 'MXN', pricedItems: 3, total: 746.5, checkedTotal: 0, pendingTotal: 746.5 })
+
+    // Lo palomeado suma como "en el carrito".
+    await call(client, 'check_list_items', { list_id: listId, item_ids: [mandarinas.json.itemId] })
+    seen = await call(client, 'get_shopping_list', { list_id: listId })
+    assert.equal(seen.json.totals.checkedTotal, 278)
+    assert.equal(seen.json.totals.pendingTotal, 468.5)
+
+    // Cambiar la cantidad recalcula el renglón sin tocar el precio.
+    let more = await call(client, 'update_list_item', { list_id: listId, item_id: fresa.json.itemId, quantity: 2 })
+    assert.equal(more.json.unitPrice, 169.5)
+    assert.equal(more.json.lineTotal, 339)
+
+    // unit_price=null quita el precio.
+    let cleared = await call(client, 'update_list_item', { list_id: listId, item_id: agua.json.itemId, unit_price: null })
+    assert.equal(cleared.json.unitPrice, null)
+    seen = await call(client, 'get_shopping_list', { list_id: listId })
+    assert.deepEqual(seen.json.totals, { currency: 'MXN', pricedItems: 2, total: 617, checkedTotal: 278, pendingTotal: 339 })
+
+    // Un renglón de otra lista no se puede editar desde esta.
+    let other = await call(client, 'create_shopping_list', { name: 'Ferretería' })
+    let cross = await call(client, 'update_list_item', { list_id: other.json.id, item_id: rosca.json.itemId, unit_price: 250 })
+    assert.equal(cross.isError, true)
+    assert.match(cross.text, /Ese artículo no está en la lista/)
+
+    // El texto exportado lleva precios y total.
+    let text = await call(client, 'export_shopping_list', { list_id: listId, include_checked: true })
+    assert.match(text.text, /\$139\.00 c\/u = \$278\.00/)
+    assert.match(text.text, /Total: \$617\.00/)
+
+    // La edición quedó en la bitácora como "mcp".
+    let logs = await db.select().from(auditLog).where(and(eq(auditLog.via, 'mcp'), eq(auditLog.userId, memberId)))
+    assert.ok(logs.some((l) => l.entity === 'shopping_list' && l.action === 'update_item'))
   })
 
   it('returns Spanish errors the model can act on', async () => {
