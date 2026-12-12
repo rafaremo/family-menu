@@ -99,7 +99,7 @@ describe('MCP', () => {
       'search_ingredients', 'create_ingredient', 'update_ingredient', 'merge_ingredients',
       'list_tags', 'list_aisles', 'list_stores', 'list_units',
       'list_menus', 'get_menu', 'create_menu', 'add_menu_item', 'update_menu_item', 'remove_menu_item', 'copy_menu',
-      'generate_shopping_list', 'get_shopping_list', 'add_list_item', 'update_list_item', 'check_list_items', 'remove_list_item', 'export_shopping_list',
+      'generate_shopping_list', 'get_shopping_list', 'add_list_item', 'update_list_item', 'check_list_items', 'remove_list_item', 'close_shopping_list', 'export_shopping_list',
       'create_shopping_list', 'list_shopping_lists',
       'import_recipe_from_url',
     ]) {
@@ -335,6 +335,44 @@ describe('MCP', () => {
     // La edición quedó en la bitácora como "mcp".
     let logs = await db.select().from(auditLog).where(and(eq(auditLog.via, 'mcp'), eq(auditLog.userId, memberId)))
     assert.ok(logs.some((l) => l.entity === 'shopping_list' && l.action === 'update_item'))
+  })
+
+  it('closes a finished list and can reopen it', async () => {
+    let client = await connect()
+
+    let created = await call(client, 'create_shopping_list', { name: 'Costco' })
+    let listId = created.json.id
+    let item = await call(client, 'add_list_item', { list_id: listId, label: 'pañales', quantity: 1, unit: 'paquete' })
+    await call(client, 'check_list_items', { list_id: listId, item_ids: [item.json.itemId] })
+
+    let closed = await call(client, 'close_shopping_list', { list_id: listId })
+    assert.equal(closed.isError, false, closed.text)
+    assert.equal(closed.json.status, 'completada')
+    assert.equal(closed.json.progress, '1/1')
+
+    let lists = await call(client, 'list_shopping_lists')
+    assert.equal(lists.json.find((l: any) => l.id === listId).status, 'completada')
+    let seen = await call(client, 'get_shopping_list', { list_id: listId })
+    assert.equal(seen.json.status, 'completada')
+
+    // Cerrar dos veces no truena (igual que el select de la web).
+    let again = await call(client, 'close_shopping_list', { list_id: listId })
+    assert.equal(again.isError, false, again.text)
+    assert.equal(again.json.status, 'completada')
+
+    // Y se puede reabrir.
+    let reopened = await call(client, 'close_shopping_list', { list_id: listId, closed: false })
+    assert.equal(reopened.isError, false, reopened.text)
+    assert.equal(reopened.json.status, 'abierta')
+
+    // Lista que no existe: error en español.
+    let missing = await call(client, 'close_shopping_list', { list_id: 999999 })
+    assert.equal(missing.isError, true)
+    assert.match(missing.text, /Esa lista no existe/)
+
+    // El cierre quedó en la bitácora como "mcp".
+    let logs = await db.select().from(auditLog).where(and(eq(auditLog.via, 'mcp'), eq(auditLog.userId, memberId)))
+    assert.ok(logs.some((l) => l.entity === 'shopping_list' && l.action === 'update'))
   })
 
   it('returns Spanish errors the model can act on', async () => {
