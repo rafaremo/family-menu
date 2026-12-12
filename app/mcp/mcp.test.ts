@@ -99,7 +99,7 @@ describe('MCP', () => {
       'search_ingredients', 'create_ingredient', 'update_ingredient', 'merge_ingredients',
       'list_tags', 'list_aisles', 'list_stores', 'list_units',
       'list_menus', 'get_menu', 'create_menu', 'add_menu_item', 'update_menu_item', 'remove_menu_item', 'copy_menu',
-      'generate_shopping_list', 'get_shopping_list', 'add_list_item', 'check_list_items', 'export_shopping_list',
+      'generate_shopping_list', 'get_shopping_list', 'add_list_item', 'check_list_items', 'remove_list_item', 'export_shopping_list',
       'create_shopping_list', 'list_shopping_lists',
       'import_recipe_from_url',
     ]) {
@@ -108,6 +108,8 @@ describe('MCP', () => {
     assert.ok(!names.some((n) => /member|user|token/.test(n)), 'la gestión de usuarios no se expone por MCP')
     let del = tools.find((t) => t.name === 'delete_recipe')!
     assert.equal(del.annotations?.destructiveHint, true)
+    let removeItem = tools.find((t) => t.name === 'remove_list_item')!
+    assert.equal(removeItem.annotations?.destructiveHint, true)
     assert.match(client.getInstructions() ?? '', /Family Menu/)
   })
 
@@ -230,6 +232,44 @@ describe('MCP', () => {
     // La creación quedó en la bitácora como "mcp".
     let logs = await db.select().from(auditLog).where(and(eq(auditLog.via, 'mcp'), eq(auditLog.userId, memberId)))
     assert.ok(logs.some((l) => l.entity === 'shopping_list' && l.action === 'create'))
+  })
+
+  it('removes list items for good, not just checks them', async () => {
+    let client = await connect()
+
+    let created = await call(client, 'create_shopping_list', { name: 'Costco' })
+    let listId = created.json.id
+    let panales = await call(client, 'add_list_item', { list_id: listId, label: 'pañales', quantity: 1, unit: 'paquete' })
+    let fruta = await call(client, 'add_list_item', { list_id: listId, label: 'fruta', quantity: 1, unit: 'pz' })
+    let rosca = await call(client, 'add_list_item', { list_id: listId, label: 'rosca de reyes', quantity: 1, unit: 'pz' })
+
+    // Borra en lote, también si estaba palomeado.
+    await call(client, 'check_list_items', { list_id: listId, item_ids: [panales.json.itemId] })
+    let removed = await call(client, 'remove_list_item', { list_id: listId, item_ids: [panales.json.itemId, fruta.json.itemId] })
+    assert.equal(removed.isError, false, removed.text)
+    assert.equal(removed.json.removed, 2)
+
+    let seen = await call(client, 'get_shopping_list', { list_id: listId })
+    assert.equal(seen.json.progress, '0/1')
+    assert.doesNotMatch(seen.text, /pañales/i)
+    assert.doesNotMatch(seen.text, /fruta/i)
+    assert.match(seen.text, /rosca de reyes/i)
+
+    // Ids que no están en la lista: error en español, no borra nada.
+    let missing = await call(client, 'remove_list_item', { list_id: listId, item_ids: [panales.json.itemId] })
+    assert.equal(missing.isError, true)
+    assert.match(missing.text, /Esos artículos no están en la lista/)
+
+    // Un renglón de otra lista no se puede borrar desde esta.
+    let other = await call(client, 'create_shopping_list', { name: 'Ferretería' })
+    let cross = await call(client, 'remove_list_item', { list_id: other.json.id, item_ids: [rosca.json.itemId] })
+    assert.equal(cross.isError, true)
+    let stillThere = await call(client, 'get_shopping_list', { list_id: listId })
+    assert.match(stillThere.text, /rosca de reyes/i)
+
+    // El borrado quedó en la bitácora como "mcp".
+    let logs = await db.select().from(auditLog).where(and(eq(auditLog.via, 'mcp'), eq(auditLog.userId, memberId)))
+    assert.ok(logs.some((l) => l.entity === 'shopping_list' && l.action === 'remove_item'))
   })
 
   it('returns Spanish errors the model can act on', async () => {

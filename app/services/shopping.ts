@@ -424,6 +424,26 @@ export async function removeListItem(actor: ServiceActor, listId: number, itemId
   await audit({ ...actor, action: 'remove_item', entity: 'shopping_list', entityId: String(listId), details: { label: deleted[0]!.label } })
 }
 
+/** Borra renglones de la lista (los que ya no van). Regresa cuántos se borraron. */
+export async function removeListItems(actor: ServiceActor, listId: number, itemIds: number[]): Promise<number> {
+  await getList(listId)
+  if (!itemIds.length) return 0
+  let deleted = await db
+    .delete(shoppingListItem)
+    .where(and(eq(shoppingListItem.listId, listId), inArray(shoppingListItem.id, itemIds)))
+    .returning({ id: shoppingListItem.id, label: shoppingListItem.label })
+  if (!deleted.length) throw new UserFacingError('Esos artículos no están en la lista.', 404)
+  await db.update(shoppingList).set({ updatedAt: new Date() }).where(eq(shoppingList.id, listId))
+  await audit({
+    ...actor,
+    action: 'remove_item',
+    entity: 'shopping_list',
+    entityId: String(listId),
+    details: { labels: deleted.map((d) => d.label) },
+  })
+  return deleted.length
+}
+
 /** Quita los renglones palomeados (después de ir al súper). */
 export async function clearChecked(actor: ServiceActor, listId: number): Promise<number> {
   await getList(listId)
