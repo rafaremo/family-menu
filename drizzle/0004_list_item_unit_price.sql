@@ -1,0 +1,1 @@
+ALTER TABLE "shopping_list_item" ADD COLUMN "unit_price" numeric(12, 2);

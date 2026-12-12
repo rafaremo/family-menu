@@ -20,12 +20,16 @@ import {
   addManualItem,
   createList,
   exportListText,
+  formatItemAmount,
   generateListForMenu,
   getList,
+  lineTotalOf,
+  listItemPatch,
   listLists,
   manualItemInput,
   removeListItems,
   setItemsChecked,
+  updateListItem,
 } from '../../services/shopping.ts'
 import { defineTool, isoDate, MEAL_ENUM, recipeRef, type McpContext } from '../context.ts'
 import { listJson, menuJson } from '../format.ts'
@@ -234,6 +238,7 @@ export function registerMenuTools(server: McpServer, ctx: McpContext) {
         label: z.string().min(1).describe('Qué comprar: "papel de baño".'),
         quantity: z.union([z.number(), z.string()]).optional(),
         unit: z.string().optional(),
+        unit_price: z.number().positive().optional().describe('Precio unitario en pesos (MXN) por unidad de quantity: 139 o 169.50.'),
         notes: z.string().optional(),
       },
     },
@@ -241,9 +246,46 @@ export function registerMenuTools(server: McpServer, ctx: McpContext) {
       let item = await addManualItem(
         ctx.actor,
         args.list_id,
-        manualItemInput.parse({ label: args.label, quantity: args.quantity, unit: args.unit, notes: args.notes }),
+        manualItemInput.parse({ label: args.label, quantity: args.quantity, unit: args.unit, unitPrice: args.unit_price, notes: args.notes }),
       )
-      return { itemId: item.id, label: item.label, aisle: item.aisleName, store: item.storeName }
+      return { itemId: item.id, label: item.label, aisle: item.aisleName, store: item.storeName, unitPrice: item.unitPrice, lineTotal: lineTotalOf(item) }
+    },
+  )
+
+  defineTool(
+    server,
+    ctx,
+    'update_list_item',
+    {
+      title: 'Editar renglón de la lista',
+      description:
+        'Cambia el precio unitario, la cantidad, la unidad o las notas de un renglón ya en la lista (p. ej. capturar el precio del anaquel). Solo toca los campos enviados; unit_price=null quita el precio.',
+      inputSchema: {
+        list_id: listId,
+        item_id: z.number().int().positive().describe('id del renglón (ver get_shopping_list).'),
+        quantity: z.union([z.number(), z.string()]).nullable().optional(),
+        unit: z.string().nullable().optional(),
+        unit_price: z.number().positive().nullable().optional().describe('Precio unitario en pesos (MXN): 139 o 169.50. null = quitar el precio.'),
+        notes: z.string().nullable().optional(),
+      },
+    },
+    async (args) => {
+      let item = await updateListItem(
+        ctx.actor,
+        args.list_id,
+        args.item_id,
+        listItemPatch.parse({ quantity: args.quantity, unit: args.unit, unitPrice: args.unit_price, notes: args.notes }),
+      )
+      return {
+        itemId: item.id,
+        label: item.label,
+        amount: formatItemAmount(item) || null,
+        quantity: item.quantity,
+        unit: item.unitCode,
+        unitPrice: item.unitPrice,
+        lineTotal: lineTotalOf(item),
+        notes: item.notes,
+      }
     },
   )
 

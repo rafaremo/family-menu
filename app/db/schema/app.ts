@@ -303,6 +303,8 @@ export const shoppingListItem = pgTable(
     label: text('label').notNull(),
     quantity: numeric('quantity', { mode: 'number' }),
     unitCode: text('unit_code').references(() => unit.code, { onDelete: 'set null', onUpdate: 'cascade' }),
+    /** Precio unitario en pesos (MXN) por unidad de `quantity` (p. ej. $139 por paquete); null = sin precio. */
+    unitPrice: numeric('unit_price', { precision: 12, scale: 2, mode: 'number' }),
     aisleId: integer('aisle_id').references(() => aisle.id, { onDelete: 'set null' }),
     storeId: integer('store_id').references(() => store.id, { onDelete: 'set null' }),
     checked: boolean('checked').notNull().default(false),

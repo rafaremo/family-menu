@@ -3,7 +3,16 @@ import type { Handle } from 'remix/component'
 import type { Identity } from '../../auth/middleware.ts'
 import { routes } from '../../routes.ts'
 import type { Unit } from '../../services/catalogs.ts'
-import { formatItemAmount, sectionsOf, type ListDetail, type ListItemView, type ListSummary } from '../../services/shopping.ts'
+import {
+  formatItemAmount,
+  formatMoney,
+  lineTotalOf,
+  listTotals,
+  sectionsOf,
+  type ListDetail,
+  type ListItemView,
+  type ListSummary,
+} from '../../services/shopping.ts'
 import { Flash, Layout } from '../../ui/layout.tsx'
 
 // ─── Índice ──────────────────────────────────────────────────────────────────
@@ -71,6 +80,9 @@ function ItemRow(handle: Handle<{ list: ListDetail; item: ListItemView }>) {
     let ids = { id: String(list.id), itemId: String(item.id) }
     let amount = formatItemAmount(item)
     let sources = item.sourceRecipes.map((s) => `${s.recipe} (${s.qty})`).join(' · ')
+    let line = lineTotalOf(item)
+    let price =
+      item.unitPrice === null ? null : line !== null && line !== item.unitPrice ? `${formatMoney(item.unitPrice)} c/u = ${formatMoney(line)}` : formatMoney(item.unitPrice)
     return (
       <li id={`item-${item.id}`} class={item.checked ? 'list-item checked' : 'list-item'} data-item>
         <form method="post" action={r.itemCheck.href(ids)} data-enhance="toggle" class="item-toggle">
@@ -82,21 +94,35 @@ function ItemRow(handle: Handle<{ list: ListDetail; item: ListItemView }>) {
             <span class="item-text">
               <span class="item-label">{item.label}</span>
               {amount ? <span class="item-amount">{amount}</span> : null}
+              {price ? <span class="item-price">{price}</span> : null}
             </span>
           </button>
         </form>
-        {sources || item.notes || item.source === 'manual' ? (
-          <details class="item-more">
-            <summary aria-label={`Detalles de ${item.label}`}>⋯</summary>
-            {sources ? <p class="small muted">Para: {sources}</p> : null}
-            {item.notes ? <p class="small">{item.notes}</p> : null}
-            <form method="post" action={r.itemDestroy.href(ids)}>
-              <button type="submit" class="danger small">
-                Quitar de la lista
-              </button>
-            </form>
-          </details>
-        ) : null}
+        <details class="item-more">
+          <summary aria-label={`Detalles de ${item.label}`}>⋯</summary>
+          {sources ? <p class="small muted">Para: {sources}</p> : null}
+          {item.notes ? <p class="small">{item.notes}</p> : null}
+          <form method="post" action={r.itemUpdate.href(ids)} class="row add-form">
+            <div>
+              <label htmlFor={`price-${item.id}`}>Precio unitario ($)</label>
+              <input
+                id={`price-${item.id}`}
+                name="unitPrice"
+                inputMode="decimal"
+                placeholder="139.00"
+                defaultValue={item.unitPrice === null ? '' : String(item.unitPrice)}
+              />
+            </div>
+            <button type="submit" class="secondary small">
+              Guardar precio
+            </button>
+          </form>
+          <form method="post" action={r.itemDestroy.href(ids)}>
+            <button type="submit" class="danger small">
+              Quitar de la lista
+            </button>
+          </form>
+        </details>
       </li>
     )
   }
@@ -109,6 +135,7 @@ export function ListShowPage(handle: Handle<ListShowProps>) {
     let id = String(list.id)
     let total = list.items.length
     let done = list.items.filter((i) => i.checked).length
+    let totals = listTotals(list.items)
     let visible = hideChecked ? list.items.filter((i) => !i.checked) : list.items
     let toggleHide = hideChecked ? r.show.href({ id }) : `${r.show.href({ id })}?ocultar=1`
 
@@ -133,6 +160,23 @@ export function ListShowPage(handle: Handle<ListShowProps>) {
           </div>
         </div>
         <Flash ok={ok} error={error} />
+        {totals.pricedItems ? (
+          <p class="list-totals">
+            💰 Total con precio: <strong>{formatMoney(totals.total)}</strong>
+            {totals.checkedTotal > 0 ? (
+              <>
+                {' · '}en el carrito {formatMoney(totals.checkedTotal)}
+                {totals.pendingTotal > 0 ? <> · falta {formatMoney(totals.pendingTotal)}</> : null}
+              </>
+            ) : null}
+            {totals.pricedItems < total ? (
+              <span class="muted small">
+                {' '}
+                ({totals.pricedItems} de {total} renglones con precio)
+              </span>
+            ) : null}
+          </p>
+        ) : null}
 
         <div class="row list-actions no-print">
           <a class="button secondary small" href={toggleHide}>
@@ -196,6 +240,10 @@ export function ListShowPage(handle: Handle<ListShowProps>) {
                 </option>
               ))}
             </select>
+          </div>
+          <div class="col-order">
+            <label htmlFor="item-price">Precio ($)</label>
+            <input id="item-price" name="unitPrice" inputMode="decimal" placeholder="139.00" />
           </div>
           <button type="submit">Agregar</button>
         </form>

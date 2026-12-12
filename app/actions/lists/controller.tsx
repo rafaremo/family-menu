@@ -14,12 +14,14 @@ import {
   deleteList,
   exportListText,
   getList,
+  listItemPatch,
   listLists,
   manualItemInput,
   regenerateList,
   removeListItem,
   setItemsChecked,
   updateList,
+  updateListItem,
   type ListDetail,
 } from '../../services/shopping.ts'
 import { NotFound } from '../../ui/layout.tsx'
@@ -36,6 +38,7 @@ const FLASH: Record<string, string> = {
   updated: 'Lista actualizada.',
   deleted: 'Lista eliminada.',
   added: 'Agregado.',
+  itemUpdated: 'Renglón actualizado.',
   removed: 'Quitado de la lista.',
   cleared: 'Se quitaron los artículos comprados.',
 }
@@ -172,6 +175,23 @@ export default createController(r, {
         return redirect(showHref(list.id, 'added'), 303)
       } catch (error) {
         return renderList(context, user, list, { error: toUserMessage(error) }, 400)
+      }
+    },
+
+    async itemUpdate(context) {
+      let user = context.auth.identity
+      let list = await loadList(context.params.id)
+      let itemId = parseId(context.params.itemId)
+      if (!list || !itemId) return notFound(context, user)
+      let parsed = parseForm(listItemPatch, context.formData)
+      if (!parsed.ok || !parsed.data) {
+        return renderList(context, user, list, { error: Object.values(parsed.errors)[0] ?? 'Revisa los datos.' }, 400)
+      }
+      try {
+        await updateListItem(webActor(user), list.id, itemId, parsed.data)
+        return redirect(`${showHref(list.id, 'itemUpdated')}#item-${itemId}`, 303)
+      } catch (error) {
+        return renderList(context, user, list, { error: toUserMessage(error) }, error instanceof UserFacingError ? error.status : 400)
       }
     },
 

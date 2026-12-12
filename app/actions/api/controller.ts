@@ -6,7 +6,9 @@ import { routes } from '../../routes.ts'
 import {
   formatItemAmount,
   getList,
+  lineTotalOf,
   listLists,
+  listTotals,
   sectionsOf,
   type ListDetail,
   type ListItemView,
@@ -108,6 +110,10 @@ function itemJson(i: ListItemView) {
     amount: formatItemAmount(i) || null,
     quantity: i.quantity,
     unit: i.unitCode,
+    /** Precio unitario en pesos (MXN); null si no se capturó. */
+    unitPrice: i.unitPrice,
+    /** quantity × unitPrice en pesos; null si no hay precio. */
+    lineTotal: lineTotalOf(i),
     checked: i.checked,
     store: i.storeName,
     aisle: i.aisleName,
@@ -120,6 +126,7 @@ function itemJson(i: ListItemView) {
 
 function detailJson(l: ListDetail) {
   let checked = l.items.filter((i) => i.checked).length
+  let totals = listTotals(l.items)
   return {
     id: l.id,
     name: l.name,
@@ -129,6 +136,10 @@ function detailJson(l: ListDetail) {
     total: l.items.length,
     checked,
     pending: l.items.length - checked,
+    /** Totales en pesos; null si ningún renglón tiene precio. */
+    totals: totals.pricedItems
+      ? { currency: 'MXN', pricedItems: totals.pricedItems, total: totals.total, checkedTotal: totals.checkedTotal, pendingTotal: totals.pendingTotal }
+      : null,
     generatedAt: l.generatedAt,
     updatedAt: l.updatedAt,
     items: l.items.map(itemJson),

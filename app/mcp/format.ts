@@ -3,7 +3,7 @@ import { publicUrl } from '../lib/url.ts'
 import type { Ingredient } from '../services/ingredients.ts'
 import { MEALS, mealLabel, type MenuDetail } from '../services/menus.ts'
 import type { RecipeCard, RecipeDetail, RecipeIngredientLine } from '../services/recipes.ts'
-import { formatItemAmount, sectionsOf, type ListDetail } from '../services/shopping.ts'
+import { formatItemAmount, lineTotalOf, listTotals, sectionsOf, type ListDetail } from '../services/shopping.ts'
 import { formatAmount, formatMinutes } from '../ui/format.ts'
 
 /** Vistas compactas para el LLM (sin campos internos ni ruido). */
@@ -138,12 +138,25 @@ export function menuMarkdown(m: MenuDetail): string {
 }
 
 export function listJson(l: ListDetail) {
+  let totals = listTotals(l.items)
   return {
     id: l.id,
     name: l.name,
     status: l.status,
     menuId: l.menuId,
     progress: `${l.items.filter((i) => i.checked).length}/${l.items.length}`,
+    // Totales en pesos, solo si algún renglón tiene precio (si no, no inventamos un $0).
+    ...(totals.pricedItems
+      ? {
+          totals: {
+            currency: 'MXN',
+            pricedItems: totals.pricedItems,
+            total: totals.total,
+            checkedTotal: totals.checkedTotal,
+            pendingTotal: totals.pendingTotal,
+          },
+        }
+      : {}),
     stores: sectionsOf(l.items).map((s) => ({
       store: s.storeName ?? 'Cualquier tienda',
       aisles: s.aisles.map((a) => ({
@@ -152,8 +165,13 @@ export function listJson(l: ListDetail) {
           itemId: i.id,
           label: i.label,
           amount: formatItemAmount(i) || null,
+          quantity: i.quantity,
+          unit: i.unitCode,
+          unitPrice: i.unitPrice,
+          lineTotal: lineTotalOf(i),
           checked: i.checked,
           source: i.source,
+          notes: i.notes,
           for: i.sourceRecipes.map((s) => `${s.recipe} (${s.qty})`),
         })),
       })),

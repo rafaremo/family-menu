@@ -299,6 +299,8 @@ button.check:hover { filter: none; background: var(--surface-2); }
 .item-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.6rem; min-width: 0; }
 .item-label { font-size: 1.05rem; }
 .item-amount { color: var(--muted); font-weight: 600; font-size: 0.95rem; }
+.item-price { color: var(--ok); font-weight: 600; font-size: 0.95rem; white-space: nowrap; }
+.list-totals { margin: 0.25rem 0 0.75rem; }
 .list-item.checked .box { background: var(--ok); border-color: var(--ok); color: #fff; }
 .list-item.checked .item-label, .list-item.checked .item-amount { text-decoration: line-through; opacity: 0.5; }
 .item-more { flex: none; }
