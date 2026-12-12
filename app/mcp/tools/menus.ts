@@ -29,6 +29,7 @@ import {
   manualItemInput,
   removeListItems,
   setItemsChecked,
+  updateList,
   updateListItem,
 } from '../../services/shopping.ts'
 import { defineTool, isoDate, MEAL_ENUM, recipeRef, type McpContext } from '../context.ts'
@@ -319,6 +320,25 @@ export function registerMenuTools(server: McpServer, ctx: McpContext) {
       annotations: { destructiveHint: true },
     },
     async (args) => ({ removed: await removeListItems(ctx.actor, args.list_id, args.item_ids) }),
+  )
+
+  defineTool(
+    server,
+    ctx,
+    'close_shopping_list',
+    {
+      title: 'Cerrar lista',
+      description:
+        'Marca una lista como completada (ya se compró todo y quedó guardado en casa); deja de salir como abierta y get_shopping_list sin list_id salta a la siguiente abierta. Con closed=false la reabre. No borra renglones ni impide seguir editándola.',
+      inputSchema: {
+        list_id: listId,
+        closed: z.boolean().optional().describe('Default true; false = reabrir la lista.'),
+      },
+    },
+    async (args) => {
+      let list = await updateList(ctx.actor, args.list_id, { status: (args.closed ?? true) ? 'completada' : 'abierta' })
+      return { id: list.id, name: list.name, status: list.status, progress: `${list.items.filter((i) => i.checked).length}/${list.items.length}` }
+    },
   )
 
   defineTool(
